@@ -1,0 +1,7 @@
+cash: 1000000
+commission:
+  rate: 0.00025
+  stamp_tax: 0.001
+  min_fee: 5
+slippage: 0.001
+use_coc: true

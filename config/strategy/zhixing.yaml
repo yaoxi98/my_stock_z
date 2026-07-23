@@ -1,0 +1,37 @@
+scanner:
+  brick_threshold: 4.0
+  brick_window: 4
+  red_brick_ratio: 0.7
+  min_red_brick_len: 0.0
+  max_pct_change: null
+  ma_periods: [14, 28, 57, 114]
+  ema_period: 10
+  top_n: 10
+  lookback_days: 120
+  ml_model_path: null
+  score_weights:
+    volume_trend: 0.30
+    pct_change_penalty: 0.25
+    upper_shadow_penalty: 0.25
+    trend_proximity: 0.20
+  universe:
+    exclude_st: true
+    min_list_days: 60
+    min_price: 3.0
+    min_amount_20d: 30000000
+    exclude_boards: ["star", "bj"]
+
+scorer:
+  type: "rule"
+
+executor:
+  stop_loss_pct: 2.5
+  intraday_stop_loss: true
+  timeout_days: 4
+  day3_not_up_exit: true
+  max_positions: 5
+  lot_size: 100
+
+market_timing:
+  index_code: "000300.SH"
+  enabled: true

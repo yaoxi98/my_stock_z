@@ -1,0 +1,9 @@
+database:
+  path: "data/stock.db"
+
+tushare:
+  token: "${TUSHARE_TOKEN}"
+
+logging:
+  level: INFO
+  file: "output/logs/stockz.log"

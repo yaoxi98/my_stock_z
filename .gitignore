@@ -1,1 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Data (large binary files)
+data/*.db
+data/*.csv
+
+# Output (all generated artifacts)
+output/
+
+# Experiments (generated)
+experiments/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env & secrets
 .env
+config/settings.yaml
+config/secrets.yaml
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Notebooks outputs
+notebooks/*.ipynb

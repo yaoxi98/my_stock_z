@@ -1,0 +1,406 @@
+"""
+批量选股扫描器
+
+流程:
+1. 从 DataRepo 一次性加载全市场数据（含预热期）
+2. 按股票分组计算指标
+3. 过滤股票池（最低价/成交额/板块）
+4. 应用4条硬约束
+5. 软约束打分
+6. 每日取 top_n 输出
+
+输出格式与现有 signals.csv 完全兼容: date, code, score
+"""
+
+import logging
+from pathlib import Path
+
+import pandas as pd
+
+from stockz.strategy.base import BaseScanner
+from stockz.data.repo import DataRepo
+from .indicators import compute_all_indicators
+from .scorer import RuleBasedScorer, MLScorer, BaseScorer, FEATURE_COLS
+from stockz.backtest.filters import classify_board, BOARD_PREFIXES
+
+logger = logging.getLogger(__name__)
+
+
+class ZhixingScanner(BaseScanner):
+    """知行砖形图策略选股扫描器"""
+
+    _strategy_name = "zhixing"
+
+    def __init__(self, config: dict, scorer: BaseScorer = None):
+        """
+        Args:
+            config: 策略配置字典（来自 config.yaml）
+            scorer: 评分器实例；为 None 时自动判断：
+                    - 若 config.scanner.ml_model_path 指向已存在的模型文件 → MLScorer
+                    - 否则 → RuleBasedScorer
+        """
+        self.config = config
+        self.brick_cfg = config.get("brick", {})
+        self.trend_cfg = config.get("trend_line", {})
+        self.scanner_cfg = config.get("scanner", {})
+
+        if scorer is None:
+            scorer = self._build_scorer()
+        self.scorer = scorer
+        self.universe_cfg = config.get("universe", {})
+        self._st_codes: set | None = None   # 延迟加载，首次过滤时初始化
+
+    def _build_scorer(self) -> BaseScorer:
+        """
+        根据配置自动选择评分器：
+        - scanner.ml_model_path 存在且文件可读 → MLScorer（XGBoost）
+        - 否则 → RuleBasedScorer
+        """
+        ml_model_path = self.scanner_cfg.get("ml_model_path")
+        if ml_model_path:
+            model_path = Path(ml_model_path)
+            if model_path.exists():
+                try:
+                    import joblib
+                    model = joblib.load(str(model_path))
+                    logger.info(f"使用 ML 评分器: {model_path}")
+                    return MLScorer(model, feature_cols=FEATURE_COLS)
+                except Exception as e:
+                    logger.warning(f"ML 模型加载失败 ({e})，回退到规则评分器")
+            else:
+                logger.warning(f"ML 模型文件不存在: {model_path}，回退到规则评分器")
+
+        return RuleBasedScorer(weights=self.scanner_cfg.get("score_weights"))
+
+    # ------------------------------------------------------------------
+    # BaseScanner 接口实现
+    # ------------------------------------------------------------------
+
+    def scan(self, start: str, end: str, data_repo: DataRepo) -> pd.DataFrame:
+        """BaseScanner 接口实现"""
+        return self.scan_signals(start, end, data_repo=data_repo)
+
+    # ------------------------------------------------------------------
+    # 指标计算
+    # ------------------------------------------------------------------
+
+    def compute_all_indicators(self, market_df: pd.DataFrame) -> pd.DataFrame:
+        """
+        对全市场数据批量计算指标
+
+        使用 groupby + apply，每只股票串行计算通达信指标。
+
+        Returns:
+            新增指标列的 DataFrame
+        """
+        brick_window = self.brick_cfg.get("window", 4)
+        brick_threshold = self.brick_cfg.get("threshold", 4.0)
+        ema_period = self.trend_cfg.get("ema_period", 10)
+        ma_periods = self.trend_cfg.get("ma_periods", [5, 10, 20, 60])
+
+        logger.info(
+            f"计算指标: 砖形图(window={brick_window}, threshold={brick_threshold}), "
+            f"趋势线(EMA{ema_period}), 多空线(MA{ma_periods})"
+        )
+
+        def process_one(group: pd.DataFrame) -> pd.DataFrame:
+            g = group.sort_values("date")
+            g = compute_all_indicators(
+                g,
+                brick_window=brick_window,
+                brick_threshold=brick_threshold,
+                ema_period=ema_period,
+                ma_periods=ma_periods,
+            )
+            # 在 groupby 内计算 amount_ma20，避免 scan_signals 再做全表 transform
+            if "amount" in g.columns:
+                g["amount_ma20"] = g["amount"].rolling(20, min_periods=5).mean()
+            return g
+
+        result = market_df.groupby("code", group_keys=False).apply(process_one)
+        logger.info("指标计算完成")
+        return result
+
+    # ------------------------------------------------------------------
+    # 指数特征（市场环境）
+    # ------------------------------------------------------------------
+
+    def _load_index_features(self, data_repo: DataRepo, index_code: str = "000300.SH") -> pd.DataFrame:
+        """
+        从 DataRepo 加载指数数据，计算市场环境特征。
+        结果以 date(str) 为索引，供 scan_signals() 合并到每日候选数据。
+        """
+        try:
+            df = data_repo.get_index_history(index_code, "2000-01-01", "2099-12-31")
+        except Exception as e:
+            logger.warning(f"加载指数特征失败: {e}")
+            return pd.DataFrame()
+
+        if df.empty:
+            logger.warning(f"index_history 中无 {index_code} 数据，市场特征将缺失")
+            return pd.DataFrame()
+
+        # get_index_history returns index=date; reset for computation
+        if df.index.name == "date":
+            df = df.reset_index()
+        df = df.sort_values("date").reset_index(drop=True)
+        c = df["close"]
+        v = df["volume"] if "volume" in df.columns else pd.Series(0.0, index=df.index)
+
+        # 基础动量与均线偏离
+        df["idx_ret_5d"]   = c.pct_change(5)
+        df["idx_ret_20d"]  = c.pct_change(20)
+        ma20 = c.rolling(20, min_periods=10).mean()
+        ma60 = c.rolling(60, min_periods=30).mean()
+        df["idx_vs_ma20"]  = c / ma20.replace(0, pd.NA) - 1
+        df["idx_vs_ma60"]  = c / ma60.replace(0, pd.NA) - 1
+        v20 = v.rolling(20, min_periods=10).mean().replace(0, pd.NA)
+        df["idx_vol_ratio"] = v.rolling(5, min_periods=3).mean() / v20
+
+        # 指数知行趋势线（EMA(EMA(close,10),10)）
+        ema_period = self.trend_cfg.get("ema_period", 10)
+        ema1 = c.ewm(span=ema_period, adjust=False).mean()
+        df["idx_trend_line"] = ema1.ewm(span=ema_period, adjust=False).mean()
+
+        # 指数知行多空线（MA14+MA28+MA57+MA114 的均值）
+        ma_periods = self.trend_cfg.get("ma_periods", [14, 28, 57, 114])
+        ma_cols = []
+        for p in ma_periods:
+            col = f"_idx_ma{p}"
+            df[col] = c.rolling(p, min_periods=p).mean()
+            ma_cols.append(col)
+        df["idx_multi_ma"] = df[ma_cols].mean(axis=1)
+        df.drop(columns=ma_cols, inplace=True)
+
+        # 趋势线相对多空线（正值=指数处于多头，负值=空头）
+        df["idx_trend_vs_multi"] = (
+            df["idx_trend_line"] / df["idx_multi_ma"].replace(0, pd.NA) - 1
+        )
+
+        feat_cols = [
+            "idx_ret_5d", "idx_ret_20d", "idx_vs_ma20", "idx_vs_ma60", "idx_vol_ratio",
+            "idx_trend_line", "idx_multi_ma", "idx_trend_vs_multi",
+        ]
+
+        # Convert date to string for index
+        df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+        return df.set_index("date")[feat_cols]
+
+    # ------------------------------------------------------------------
+    # ST 股票名单
+    # ------------------------------------------------------------------
+
+    def _load_st_codes(self, data_repo: DataRepo) -> set:
+        """
+        从 DataRepo 获取股票列表，过滤 ST 名称。
+        """
+        try:
+            stock_list = data_repo.get_stock_list()
+            if stock_list.empty or "name" not in stock_list.columns:
+                return set()
+            return set(stock_list.loc[stock_list["name"].str.contains("ST", na=False), "code"].tolist())
+        except Exception as e:
+            logger.warning(f"ST名单加载失败: {e}")
+            return set()
+
+    # ------------------------------------------------------------------
+    # 股票池过滤
+    # ------------------------------------------------------------------
+
+    def _apply_universe_filter(self, df: pd.DataFrame, data_repo: DataRepo = None) -> pd.DataFrame:
+        """
+        过滤不合规股票（低价、低流动性、排除板块、排除 ST）
+        """
+        min_price = self.universe_cfg.get("min_price", 2.0)
+        min_amount = self.universe_cfg.get("min_amount_20d", 30_000_000)
+        exclude_boards = set(self.universe_cfg.get("exclude_boards", ["star", "bj"]))
+
+        # 最低股价
+        df = df[df["close"] >= min_price].copy()
+
+        # 排除板块
+        if exclude_boards:
+            board_mask = df["code"].apply(
+                lambda c: classify_board(c) not in exclude_boards
+            )
+            df = df[board_mask]
+
+        # 排除 ST / *ST 股票
+        if self.universe_cfg.get("exclude_st", True):
+            if self._st_codes is None:
+                if data_repo is not None:
+                    self._st_codes = self._load_st_codes(data_repo)
+                else:
+                    self._st_codes = set()
+            if self._st_codes:
+                before = len(df)
+                df = df[~df["code"].isin(self._st_codes)]
+                logger.info(f"排除 ST 股票: {before - len(df)} 只")
+
+        # 20日均成交额
+        if "amount_ma20" in df.columns:
+            df = df[df["amount_ma20"] >= min_amount]
+        elif "amount" in df.columns:
+            df = df[df["amount"] >= min_amount / 5]
+
+        return df
+
+    # ------------------------------------------------------------------
+    # 硬约束过滤
+    # ------------------------------------------------------------------
+
+    def _apply_hard_constraints(self, day_df: pd.DataFrame) -> pd.DataFrame:
+        """
+        应用硬约束，返回通过的股票子集
+        """
+        ratio = self.scanner_cfg.get("red_brick_ratio", 0.7)
+        min_red_brick_len = self.scanner_cfg.get("min_red_brick_len", 0.0)
+
+        required_cols = ["close", "multi_ma_line", "trend_line", "cc",
+                         "red_brick_len", "prev_green_value"]
+        missing = [c for c in required_cols if c not in day_df.columns]
+        if missing:
+            logger.warning(f"缺少列: {missing}，跳过该日")
+            return pd.DataFrame()
+
+        # 过滤 NaN（指标预热期或数据缺失）
+        valid = day_df.dropna(subset=["multi_ma_line", "trend_line"])
+
+        mask = (
+            (valid["close"] > valid["multi_ma_line"]) &                        # 约束1
+            (valid["trend_line"] > valid["multi_ma_line"]) &                   # 约束2
+            (valid["cc"] == True) &                                             # 约束3
+            (valid["red_brick_len"] > valid["prev_green_value"] * ratio) &     # 约束4
+            (valid["red_brick_len"] > min_red_brick_len)                       # 约束5
+        )
+
+        # 约束6：近30日最大成交量K线不是大阴线
+        if "max_vol_30d_is_bearish" in valid.columns:
+            mask = mask & (~valid["max_vol_30d_is_bearish"])
+
+        # 约束7（可选）：当日涨幅上限过滤
+        max_pct = self.scanner_cfg.get("max_pct_change", None)
+        if max_pct is not None and "pct_change" in valid.columns:
+            board_limit = valid["code"].apply(
+                lambda c: max_pct + 3.0 if classify_board(c) in ("chinext", "star") else max_pct
+            )
+            mask = mask & (valid["pct_change"] < board_limit)
+
+        return valid[mask].copy()
+
+    # ------------------------------------------------------------------
+    # 主流程
+    # ------------------------------------------------------------------
+
+    def scan_signals(
+        self,
+        start_date: str,
+        end_date: str,
+        data_repo: DataRepo = None,
+        precomputed_df: pd.DataFrame = None,
+    ) -> pd.DataFrame:
+        """
+        扫描选股信号
+
+        Args:
+            start_date:      信号起始日期
+            end_date:        信号结束日期
+            data_repo:       数据仓库实例
+            precomputed_df:  已计算好指标的 DataFrame（用于参数优化复用）
+
+        Returns:
+            signals DataFrame: date, code, score（与现有 signals.csv 格式兼容）
+        """
+        lookback = self.scanner_cfg.get("lookback_days", 120)
+
+        # 1. 加载或使用预计算数据
+        if precomputed_df is not None:
+            indicator_df = precomputed_df
+        else:
+            actual_start = (pd.Timestamp(start_date) - pd.Timedelta(days=lookback)).strftime("%Y-%m-%d")
+            market_df = data_repo.get_market_history(None, actual_start, end_date, adj=True)
+            # market_df from DataRepo has date as column (not index), ensure datetime
+            if "date" not in market_df.columns and market_df.index.name == "date":
+                market_df = market_df.reset_index()
+            market_df["date"] = pd.to_datetime(market_df["date"])
+            indicator_df = self.compute_all_indicators(market_df)
+
+        # 2. 过滤目标日期范围（去掉预热期）
+        start_ts = pd.Timestamp(start_date)
+        end_ts = pd.Timestamp(end_date)
+        target = indicator_df[
+            (indicator_df["date"] >= start_ts) & (indicator_df["date"] <= end_ts)
+        ].copy()
+
+        # 3. 应用股票池过滤
+        target = self._apply_universe_filter(target, data_repo=data_repo)
+
+        # 4. 加载指数特征并合并（确保训练/预测分布一致）
+        if data_repo is not None:
+            index_feat = self._load_index_features(data_repo)
+        else:
+            index_feat = pd.DataFrame()
+        if not index_feat.empty:
+            target["_date_str"] = target["date"].dt.strftime("%Y-%m-%d")
+            target = target.merge(index_feat, left_on="_date_str", right_index=True, how="left")
+            target.drop(columns=["_date_str"], inplace=True)
+
+        # 5. 预建日期→数据字典，避免逐日全表布尔过滤
+        top_n = self.scanner_cfg.get("top_n", 5)
+        date_group_dict = dict(tuple(target.groupby("date")))
+        trading_dates = sorted(date_group_dict.keys())
+        all_signals = []
+
+        for date in trading_dates:
+            day_data = date_group_dict[date]
+
+            # 硬约束
+            passed = self._apply_hard_constraints(day_data)
+            if passed.empty:
+                continue
+
+            # 软约束评分
+            scored = self.scorer.score(passed)
+
+            # 取 top_n
+            top = scored.nlargest(top_n, "score")
+
+            date_str = date.strftime("%Y-%m-%d")
+            # 取当日指数趋势线 vs 多空线（所有行相同，取首行）
+            idx_timing = float(top["idx_trend_vs_multi"].iloc[0]) if "idx_trend_vs_multi" in top.columns else None
+            for _, row in top.iterrows():
+                entry = {
+                    "date": date_str,
+                    "code": row["code"],
+                    "score": round(float(row["score"]), 6),
+                }
+                if idx_timing is not None:
+                    entry["idx_trend_vs_multi"] = round(idx_timing, 6)
+                all_signals.append(entry)
+
+        signal_df = pd.DataFrame(all_signals)
+        if signal_df.empty:
+            logger.warning("未生成任何信号！请检查数据或策略参数。")
+        else:
+            logger.info(
+                f"信号生成完成: {len(signal_df)} 条，"
+                f"覆盖 {signal_df['date'].nunique()} 个交易日，"
+                f"{signal_df['code'].nunique()} 只股票"
+            )
+        return signal_df
+
+    def scan_and_save(
+        self,
+        start_date: str,
+        end_date: str,
+        output_path: str,
+        data_repo: DataRepo = None,
+        precomputed_df: pd.DataFrame = None,
+    ) -> pd.DataFrame:
+        """扫描信号并保存到 CSV"""
+        signals = self.scan_signals(start_date, end_date, data_repo=data_repo, precomputed_df=precomputed_df)
+        if not signals.empty:
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+            signals.to_csv(output_path, index=False)
+            logger.info(f"信号已保存: {output_path}")
+        return signals
