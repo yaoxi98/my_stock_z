@@ -1,2 +1,159 @@
-# my_stock_z
+# StockZ — A股量化研究平台
 
+个人量化研究平台，支持因子研究、策略开发、回测验证和线上监控的完整工作流。
+
+## 架构
+
+```
+stockz/
+├── data/        数据获取 + 存储 + DataRepo 抽象接口
+├── factor/      因子注册表 + 验证器 (IC/IR/分层收益)
+├── strategy/    信号生成层 (Scanner)
+├── backtest/    回测执行层 (Executor + Engine)
+└── research/    实验追踪 + 线上监控 + 通知
+```
+
+**依赖方向**：`data ← factor ← strategy ← backtest ← research`，严格单向。
+
+**核心设计**：Scanner（信号生成）与 Executor（回测执行）通过信号 DataFrame 契约解耦，可任意组合。
+
+## 快速开始
+
+### 安装
+
+```bash
+cd my_stock_z
+pip install -e ".[dev]"
+```
+
+### 配置
+
+```bash
+cp config/settings.yaml.example config/settings.yaml
+# 编辑 config/settings.yaml，填入 tushare token
+```
+
+将数据库放到 `data/stock.db`（或修改 settings.yaml 中的路径）。
+
+### 运行策略回测
+
+```bash
+python scripts/run_zhixing.py --start 2024-09-24 --end 2025-06-30
+```
+
+### 仅扫描信号
+
+```bash
+python scripts/run_zhixing.py --start 2025-01-01 --end 2025-06-30 --scan-only
+```
+
+### 用已有信号回测
+
+```bash
+python scripts/run_zhixing.py --bt-only --signals output/signals/zhixing_20250101_20250630.csv
+```
+
+## Notebook 研究
+
+```python
+from stockz.data import get_history, init_repo
+
+init_repo("data/stock.db")
+df = get_history("000001.SZ", "2024-01-01", "2025-06-30")
+```
+
+### 因子验证
+
+```python
+from stockz.factor import FactorRegistry, FactorValidator
+from stockz.data import get_repo
+
+factor = FactorRegistry.get("momentum_5d")
+report = FactorValidator(factor, get_repo()).run("2023-01-01", "2025-06-30")
+print(f"IC={report.ic_mean:.4f}, ICIR={report.icir:.3f}")
+```
+
+### 对比不同执行策略
+
+```python
+from stockz.backtest import BacktestEngine
+from stockz.backtest.executors import SwingExecutor, FixedHoldExecutor
+import pandas as pd
+
+signals = pd.read_csv("output/signals/zhixing_20250101_20250630.csv")
+engine = BacktestEngine.from_config()
+
+r1 = engine.run(signals, get_repo(), executor_cls=SwingExecutor, stop_loss_pct=2.5)
+r2 = engine.run(signals, get_repo(), executor_cls=FixedHoldExecutor, hold_days=5)
+
+pd.DataFrame([r1.metrics, r2.metrics], index=["swing", "hold_5d"])
+```
+
+## CLI 命令
+
+| 命令 | 功能 |
+|------|------|
+| `python scripts/fetch_data.py --codes 000001.SZ --adj-factor` | 增量获取数据 |
+| `python scripts/run_zhixing.py --start ... --end ...` | 知行策略扫描+回测 |
+| `python scripts/train_model.py --export --train` | 导出训练数据+训练模型 |
+| `python scripts/monitor.py` | 盘中实时扫描+通知 |
+
+## 内置 Executor
+
+| Executor | 说明 |
+|----------|------|
+| `SwingExecutor` | 知行短线波段：止损 + 第3天未涨 + 第4天强平 + 涨停顺延 |
+| `FixedHoldExecutor` | 固定持有 N 日后卖出 |
+| `TrailingStopExecutor` | 追踪止盈（盈利激活后回撤卖出） |
+
+## 内置因子
+
+| 因子 | 类别 | 说明 |
+|------|------|------|
+| momentum_5d / momentum_20d | price_volume | 动量 |
+| vol_surprise | price_volume | 量能异动 |
+| turnover_mean_5d | price_volume | 平均换手率 |
+| price_position_20 | price_volume | 价格位置 |
+| rsi_14 | technical | RSI |
+| volatility_20d | technical | 已实现波动率 |
+| atr_pct | technical | 归一化 ATR |
+
+## 测试
+
+```bash
+pytest tests/ -v
+```
+
+## 项目结构
+
+```
+my_stock_z/
+├── config/            配置文件
+│   ├── settings.yaml.example
+│   ├── strategy/zhixing.yaml
+│   ├── backtest/default.yaml
+│   └── holidays.json
+├── stockz/            Python 包
+├── scripts/           CLI 入口
+├── tests/             测试
+├── notebooks/         Jupyter 研究
+├── experiments/       实验记录（自动生成）
+├── output/            运行产出（自动生成）
+└── data/              数据文件（gitignore）
+```
+
+## 版本规划
+
+- `v0.1.0` ✅ 架构完整 + 知行策略可用
+- `v0.2.0` 多因子策略迁移 / Executor 增强
+- `v0.3.0` Web 可视化 dashboard
+- `v1.0.0` 生产稳定版
+
+## 技术栈
+
+- Python 3.12+
+- pandas / numpy — 数据处理
+- backtrader — 事件驱动回测
+- xgboost — ML 评分模型
+- tushare — A股数据源
+- SQLite — 本地数据存储
