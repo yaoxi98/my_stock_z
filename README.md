@@ -97,9 +97,34 @@ pd.DataFrame([r1.metrics, r2.metrics], index=["swing", "hold_5d"])
 | `python scripts/fetch_data.py --by-date` | 按交易日增量更新全市场（含换手率，日常用这个） |
 | `python scripts/fetch_data.py --stock-list` | 刷新 stock_basic（ST 过滤依赖此表） |
 | `python scripts/fetch_turnover.py` | 回填换手率（daily_basic，daily 接口不含该字段） |
+| `python scripts/daily_update.py` | 每日收盘后增量更新（补日线/复权/指数/换手率，自带重试） |
 | `python scripts/run_zhixing.py --start ... --end ...` | 知行策略扫描+回测 |
 | `python scripts/train_model.py --export --train` | 导出训练数据+训练模型 |
 | `python scripts/monitor.py` | 盘中实时扫描+通知 |
+
+## 每日自动更新
+
+`scripts/daily_update.py` 是收盘后增量更新的统一入口，已配置 cron 在工作日 18:00 自动执行：
+
+```cron
+0 18 * * 1-5 cd /home/ubuntu/stock && .venv/bin/python scripts/daily_update.py >> output/logs/daily_update.log 2>&1
+```
+
+它比裸跑 `fetch_data.py --by-date` 多做三件事：
+
+1. **补齐任一张表**：以 `stock_history` / `adj_factor` / `index_history` 三张表里*最早*的进度日为准往后补，任一张落后都会重拉（写库是幂等 upsert，重跑安全）
+2. **完整性校验**：确认目标日的日线、复权因子、指数都到齐，换手率缺失超过 0.5% 时自动用 `daily_basic` 回填
+3. **数据源未发布就重试**：默认最多 3 次、间隔 20 分钟（Tushare 当天数据发布有时晚于 18:00）
+
+其他用法：
+
+```bash
+python scripts/daily_update.py --attempts 1 --interval 0   # 只跑一次，手动补数据
+python scripts/daily_update.py --index-code 000905.SH      # 换跟踪指数
+```
+
+排障：`tail -n 50 output/logs/daily_update.log`（cron 的 stdout）或 `output/logs/stockz.log`（全量日志）。退出码 0 = 数据已最新或当日非交易日，1 = 重试后仍未补齐。`crontab -l` 可查看/调整计划。
+
 
 ## 内置 Executor
 
