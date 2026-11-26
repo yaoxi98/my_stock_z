@@ -73,3 +73,21 @@ def test_exclude_st_uses_repo_list():
     })
     out = sc._apply_universe_filter(df, data_repo=FakeRepo())
     assert out["code"].tolist() == ["600000.SH"]
+
+
+def test_warns_when_stock_basic_empty(caplog):
+    """stock_basic 为空（新库未拉股票列表）时必须告警，不能静默跳过 ST 过滤"""
+
+    class EmptyRepo:
+        def get_stock_list(self):
+            return pd.DataFrame()
+
+    sc = ZhixingScanner({"scanner": {"universe": {"exclude_st": True}, "trend_line": {}},
+                         "universe": {"exclude_st": True, "min_price": 2.0,
+                                      "min_amount_20d": 0, "exclude_boards": []}})
+    df = pd.DataFrame({"code": ["600000.SH"], "close": [10.0], "amount_ma20": [1e7]})
+
+    import logging
+    with caplog.at_level(logging.WARNING, logger="stockz.strategy.zhixing.scanner"):
+        sc._apply_universe_filter(df, data_repo=EmptyRepo())
+    assert any("stock_basic" in r.message for r in caplog.records)

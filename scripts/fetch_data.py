@@ -33,6 +33,8 @@ def main():
     parser.add_argument("--by-date", action="store_true",
                         help="按交易日增量更新全市场（推荐日常使用）")
     parser.add_argument("--index-code", default="000300.SH", help="同时更新的指数代码")
+    parser.add_argument("--stock-list", action="store_true",
+                        help="刷新 stock_basic（ST 过滤依赖此表）")
     args = parser.parse_args()
 
     config = load_config()
@@ -46,6 +48,10 @@ def main():
     storage = Storage(db_path=db_path)
 
     end_date = args.end or get_latest_trading_day()
+
+    if args.stock_list:
+        refresh_stock_list(fetcher, storage)
+        return
 
     if args.by_date:
         update_by_date(fetcher, storage, args.start, end_date, args.index_code)
@@ -79,6 +85,17 @@ def main():
             logger.warning(f"{code}: {e}")
 
 
+def refresh_stock_list(fetcher, storage):
+    """刷新 stock_basic（code/name/industry/list_date）"""
+    df = fetcher.fetch_stock_list()
+    if df is None or df.empty:
+        logger.error("获取股票列表失败，stock_basic 未更新")
+        return
+    rows = storage.save_stock_list(df)
+    st_count = int(df["name"].str.contains("ST", na=False).sum()) if "name" in df else 0
+    logger.info(f"stock_basic 已更新: {rows} 只（其中 ST/*ST {st_count} 只）")
+
+
 def update_by_date(fetcher, storage, start, end_date, index_code):
     """按交易日增量更新：全市场日线 + 复权因子 + 指数"""
     import sqlite3
@@ -93,6 +110,18 @@ def update_by_date(fetcher, storage, start, end_date, index_code):
             logger.error("数据库中还没有数据，请先用 --codes/--all 做首次全量拉取")
             sys.exit(1)
         start = (pd.Timestamp(row[0]) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+
+    # stock_basic 为空时顺手补一次（ST 过滤依赖它）
+    import sqlite3 as _sqlite3
+    conn = _sqlite3.connect(storage._db_path)
+    try:
+        n_basic = conn.execute("SELECT COUNT(*) FROM stock_basic").fetchone()[0]
+    except _sqlite3.OperationalError:
+        n_basic = 0
+    finally:
+        conn.close()
+    if n_basic == 0:
+        refresh_stock_list(fetcher, storage)
 
     dates = fetcher.fetch_trade_cal(start, end_date)
     logger.info(f"按交易日增量更新: {start} ~ {end_date}，共 {len(dates)} 个交易日")

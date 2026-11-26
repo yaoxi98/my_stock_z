@@ -93,7 +93,9 @@ pd.DataFrame([r1.metrics, r2.metrics], index=["swing", "hold_5d"])
 
 | 命令 | 功能 |
 |------|------|
-| `python scripts/fetch_data.py --codes 000001.SZ --adj-factor` | 增量获取数据 |
+| `python scripts/fetch_data.py --codes 000001.SZ --adj-factor` | 增量获取数据（逐股票） |
+| `python scripts/fetch_data.py --by-date` | 按交易日增量更新全市场（含换手率，日常用这个） |
+| `python scripts/fetch_data.py --stock-list` | 刷新 stock_basic（ST 过滤依赖此表） |
 | `python scripts/fetch_turnover.py` | 回填换手率（daily_basic，daily 接口不含该字段） |
 | `python scripts/run_zhixing.py --start ... --end ...` | 知行策略扫描+回测 |
 | `python scripts/train_model.py --export --train` | 导出训练数据+训练模型 |
