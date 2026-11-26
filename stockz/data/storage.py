@@ -17,6 +17,15 @@ class Storage:
         self._db_path = db_path or get_db_path()
         self._ensure_tables()
 
+    @staticmethod
+    def _migrate_stock_basic(conn: sqlite3.Connection):
+        """老库的 stock_basic 可能缺列（如 area），补齐以免写入失败"""
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(stock_basic)")}
+        for col in ("name", "area", "industry", "list_date"):
+            if col not in existing:
+                conn.execute(f"ALTER TABLE stock_basic ADD COLUMN {col} TEXT")
+                logger.info(f"stock_basic 补列: {col}")
+
     def _get_conn(self) -> sqlite3.Connection:
         return sqlite3.connect(self._db_path)
 
@@ -37,6 +46,14 @@ class Storage:
                 adj_factor REAL NOT NULL,
                 PRIMARY KEY (code, date)
             )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS stock_basic (
+                code TEXT NOT NULL PRIMARY KEY,
+                name TEXT,
+                area TEXT,
+                industry TEXT,
+                list_date TEXT
+            )""")
+            self._migrate_stock_basic(conn)
             conn.execute("""CREATE TABLE IF NOT EXISTS index_history (
                 date TEXT NOT NULL,
                 code TEXT NOT NULL,
@@ -96,6 +113,35 @@ class Storage:
         finally:
             conn.close()
         logger.info("写入 adj_factor %d 行", len(sub))
+        return len(sub)
+
+    def save_stock_list(self, df: pd.DataFrame) -> int:
+        """保存股票基础信息（code/name/industry...，幂等 upsert）
+
+        stock_basic 是 ST 过滤、股票池统计的数据源；缺表会让 exclude_st 静默失效。
+        """
+        if df.empty:
+            return 0
+        cols = ["code", "name", "area", "industry", "list_date"]
+        sub = df.copy()
+        for c in cols:
+            if c not in sub.columns:
+                sub[c] = None
+        sub = sub[cols]
+        sub["code"] = sub["code"].astype(str)
+        for c in ("name", "area", "industry", "list_date"):
+            sub[c] = sub[c].astype(object)
+        conn = self._get_conn()
+        try:
+            conn.executemany(
+                "INSERT OR REPLACE INTO stock_basic (code, name, area, industry, list_date) "
+                "VALUES (?,?,?,?,?)",
+                sub.itertuples(index=False, name=None),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        logger.info("写入 stock_basic %d 行", len(sub))
         return len(sub)
 
     def save_index_daily(self, df: pd.DataFrame) -> int:

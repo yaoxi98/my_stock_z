@@ -87,6 +87,7 @@ class ZhixingScanner(BaseScanner):
         self.index_code = timing_cfg.get("index_code", "000300.SH")
         self.market_timing_enabled = bool(timing_cfg.get("enabled", True))
         self._st_codes: set | None = None   # 延迟加载，首次过滤时初始化
+        self._st_warned = False             # stock_basic 缺失只告警一次
 
     def _build_scorer(self) -> BaseScorer:
         """
@@ -154,16 +155,28 @@ class ZhixingScanner(BaseScanner):
             f"趋势线(EMA{ema_period}), 多空线(MA{ma_periods})"
         )
 
-        results = [
-            _process_one_stock(code, g, brick_window, brick_threshold,
-                               ema_period, ma_periods)
-            for code, g in market_df.groupby("code", sort=False)
-        ]
+        # 分块拼接：逐块处理并释放，避免上万个小 DataFrame 同时驻留导致内存翻倍
+        chunk_size = 500
+        blocks: list[pd.DataFrame] = []
+        buffer: list[pd.DataFrame] = []
+        for code, g in market_df.groupby("code", sort=False):
+            buffer.append(_process_one_stock(code, g, brick_window, brick_threshold,
+                                             ema_period, ma_periods))
+            if len(buffer) >= chunk_size:
+                blocks.append(pd.concat(buffer, ignore_index=False))
+                buffer.clear()
+        if buffer:
+            blocks.append(pd.concat(buffer, ignore_index=False))
+            buffer.clear()
 
         logger.info("指标计算完成")
-        if not results:
+        if not blocks:
             return market_df
-        return pd.concat(results, ignore_index=False)
+        if len(blocks) == 1:
+            return blocks[0]
+        result = pd.concat(blocks, ignore_index=False)
+        del blocks
+        return result
 
     # ------------------------------------------------------------------
     # 指数特征（市场环境）
@@ -280,6 +293,12 @@ class ZhixingScanner(BaseScanner):
                 before = len(df)
                 df = df[~df["code"].isin(self._st_codes)]
                 logger.info(f"排除 ST 股票: {before - len(df)} 只")
+            elif not self._st_warned:
+                self._st_warned = True
+                logger.warning(
+                    "exclude_st=true 但 stock_basic 为空，ST 过滤未生效；"
+                    "请先运行 python scripts/fetch_data.py --stock-list"
+                )
 
         # 20日均成交额
         # 注意单位：tushare 的 amount 是「千元」，配置里的 min_amount_20d 按「元」填写，
@@ -370,6 +389,7 @@ class ZhixingScanner(BaseScanner):
                 market_df = market_df.reset_index()
             market_df["date"] = pd.to_datetime(market_df["date"])
             indicator_df = self.compute_all_indicators(market_df)
+            del market_df   # 指标算完即可释放原始行情，降低后续过滤/打分的峰值
 
         # 2. 过滤目标日期范围（去掉预热期）
         start_ts = pd.Timestamp(start_date)
