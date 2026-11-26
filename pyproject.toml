@@ -11,6 +11,7 @@ dependencies = [
     "joblib>=1.3",
     "PyYAML>=6.0",
     "tushare>=1.2",
+    "six>=1.16",  # tushare 1.4.x 的 trader 模块漏声明该依赖，缺了会导致 import tushare 失败
     "requests>=2.28",
 ]
 

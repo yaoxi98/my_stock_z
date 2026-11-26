@@ -12,6 +12,10 @@ class SwingExecutor(BaseSwingExecutor):
     params = (
         ("stop_loss_pct", 2.5),
         ("intraday_stop_loss", True),
+        # 第 timeout_days 个交易日强制离场
+        ("timeout_days", 4),
+        # True: 第 timeout_days-1 天收盘不高于买入价就先离场（"第3天未涨"）
+        ("day3_not_up_exit", True),
     )
 
     def _build_position_info(self, data, price, current_date) -> dict:
@@ -57,12 +61,13 @@ class SwingExecutor(BaseSwingExecutor):
                         sell_reason = "stop_loss"
                 elif pnl_pct <= -self.p.stop_loss_pct:
                     sell_reason = "stop_loss"
-            if sell_reason is None:
-                if hold_days == 3:
+            if sell_reason is None and self.p.timeout_days > 0:
+                early_exit_day = self.p.timeout_days - 1
+                if self.p.day3_not_up_exit and hold_days == early_exit_day:
                     if close <= buy_price:
-                        sell_reason = "timeout_day3"
-                elif hold_days >= 4:
-                    sell_reason = "timeout_day4"
+                        sell_reason = f"timeout_day{early_exit_day}"
+                elif hold_days >= self.p.timeout_days:
+                    sell_reason = f"timeout_day{self.p.timeout_days}"
             if sell_reason:
                 codes_to_sell.append((code, sell_reason))
 

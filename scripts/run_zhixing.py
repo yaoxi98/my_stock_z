@@ -64,10 +64,17 @@ def main():
     # Only pass params that SwingExecutor actually accepts
     executor_cfg = config.get("executor", {})
     executor_params = {}
-    valid_keys = ["stop_loss_pct", "intraday_stop_loss", "max_positions", "lot_size", "min_score"]
+    valid_keys = ["stop_loss_pct", "intraday_stop_loss", "timeout_days",
+                  "day3_not_up_exit", "max_positions", "lot_size", "min_score"]
     for k in valid_keys:
         if k in executor_cfg:
             executor_params[k] = executor_cfg[k]
+
+    # market_timing.enabled 决定回测时是否按指数趋势过滤买入
+    timing_cfg = config.get("market_timing") or {}
+    if "enabled" in timing_cfg:
+        executor_params["index_timing"] = bool(timing_cfg["enabled"])
+
     if args.stop_loss is not None:
         executor_params["stop_loss_pct"] = args.stop_loss
     if args.max_positions is not None:

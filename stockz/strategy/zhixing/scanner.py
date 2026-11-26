@@ -21,9 +21,33 @@ from stockz.strategy.base import BaseScanner
 from stockz.data.repo import DataRepo
 from .indicators import compute_all_indicators
 from .scorer import RuleBasedScorer, MLScorer, BaseScorer, FEATURE_COLS
-from stockz.backtest.filters import classify_board, BOARD_PREFIXES
+from stockz.backtest.filters import classify_board
 
 logger = logging.getLogger(__name__)
+
+
+def _process_one_stock(code, group: pd.DataFrame, brick_window: int,
+                       brick_threshold: float, ema_period: int,
+                       ma_periods) -> pd.DataFrame:
+    """单只股票的指标计算（模块级函数，供多进程调用）
+
+    pandas>=3.0 的 groupby 不再把分组列带入分组数据，这里显式回填 code，
+    以兼容 pandas 2.x / 3.x。
+    """
+    g = group.sort_values("date")
+    if "code" not in g.columns:
+        g = g.assign(code=code)
+    g = compute_all_indicators(
+        g,
+        brick_window=brick_window,
+        brick_threshold=brick_threshold,
+        ema_period=ema_period,
+        ma_periods=ma_periods,
+    )
+    # 在分股票内计算 amount_ma20，避免 scan_signals 再做全表 transform
+    if "amount" in g.columns:
+        g["amount_ma20"] = g["amount"].rolling(20, min_periods=5).mean()
+    return g
 
 
 class ZhixingScanner(BaseScanner):
@@ -40,23 +64,51 @@ class ZhixingScanner(BaseScanner):
                     - 否则 → RuleBasedScorer
         """
         self.config = config
-        self.brick_cfg = config.get("brick", {})
-        self.trend_cfg = config.get("trend_line", {})
-        self.scanner_cfg = config.get("scanner", {})
+        self.scanner_cfg = config.get("scanner", {}) or {}
+        # 兼容两种配置写法：
+        #   1) 顶层 brick / trend_line / universe
+        #   2) 指标参数平铺在 scanner 下（config/strategy/zhixing.yaml 用的是这种）
+        self.brick_cfg = config.get("brick") or {
+            "window": self.scanner_cfg.get("brick_window", 4),
+            "threshold": self.scanner_cfg.get("brick_threshold", 4.0),
+        }
+        self.trend_cfg = config.get("trend_line") or {
+            "ema_period": self.scanner_cfg.get("ema_period", 10),
+            "ma_periods": self.scanner_cfg.get("ma_periods", [14, 28, 57, 114]),
+        }
 
         if scorer is None:
             scorer = self._build_scorer()
         self.scorer = scorer
-        self.universe_cfg = config.get("universe", {})
+        self.universe_cfg = config.get("universe") or self.scanner_cfg.get("universe", {})
+        # 市场择时（是否需要指数特征 + 回测时是否启用择时过滤）
+        timing_cfg = config.get("market_timing") or {}
+        self.index_code = timing_cfg.get("index_code", "000300.SH")
+        self.market_timing_enabled = bool(timing_cfg.get("enabled", True))
         self._st_codes: set | None = None   # 延迟加载，首次过滤时初始化
 
     def _build_scorer(self) -> BaseScorer:
         """
-        根据配置自动选择评分器：
-        - scanner.ml_model_path 存在且文件可读 → MLScorer（XGBoost）
-        - 否则 → RuleBasedScorer
+        根据配置选择评分器（config["scorer"]["type"]）：
+        - "rule"（默认）→ RuleBasedScorer
+        - "ml"           → MLScorer，模型取自 scanner.ml_model_path；
+                           文件缺失或加载失败时回退到规则评分器
+        - 缺省时：scanner.ml_model_path 可读就用 MLScorer，否则 RuleBasedScorer
         """
+        scorer_type = (self.config.get("scorer") or {}).get("type")
         ml_model_path = self.scanner_cfg.get("ml_model_path")
+
+        if scorer_type == "rule":
+            return RuleBasedScorer(weights=self.scanner_cfg.get("score_weights"))
+
+        if scorer_type not in (None, "ml"):
+            logger.warning(f"未知的 scorer.type={scorer_type!r}，按 rule 处理")
+            return RuleBasedScorer(weights=self.scanner_cfg.get("score_weights"))
+
+        if scorer_type == "ml" and not ml_model_path:
+            logger.warning("scorer.type=ml 但未配置 scanner.ml_model_path，回退到规则评分器")
+            return RuleBasedScorer(weights=self.scanner_cfg.get("score_weights"))
+
         if ml_model_path:
             model_path = Path(ml_model_path)
             if model_path.exists():
@@ -86,9 +138,7 @@ class ZhixingScanner(BaseScanner):
 
     def compute_all_indicators(self, market_df: pd.DataFrame) -> pd.DataFrame:
         """
-        对全市场数据批量计算指标
-
-        使用 groupby + apply，每只股票串行计算通达信指标。
+        对全市场数据批量计算指标（按股票逐只计算）
 
         Returns:
             新增指标列的 DataFrame
@@ -103,23 +153,16 @@ class ZhixingScanner(BaseScanner):
             f"趋势线(EMA{ema_period}), 多空线(MA{ma_periods})"
         )
 
-        def process_one(group: pd.DataFrame) -> pd.DataFrame:
-            g = group.sort_values("date")
-            g = compute_all_indicators(
-                g,
-                brick_window=brick_window,
-                brick_threshold=brick_threshold,
-                ema_period=ema_period,
-                ma_periods=ma_periods,
-            )
-            # 在 groupby 内计算 amount_ma20，避免 scan_signals 再做全表 transform
-            if "amount" in g.columns:
-                g["amount_ma20"] = g["amount"].rolling(20, min_periods=5).mean()
-            return g
+        results = [
+            _process_one_stock(code, g, brick_window, brick_threshold,
+                               ema_period, ma_periods)
+            for code, g in market_df.groupby("code", sort=False)
+        ]
 
-        result = market_df.groupby("code", group_keys=False).apply(process_one)
         logger.info("指标计算完成")
-        return result
+        if not results:
+            return market_df
+        return pd.concat(results, ignore_index=False)
 
     # ------------------------------------------------------------------
     # 指数特征（市场环境）
@@ -238,10 +281,12 @@ class ZhixingScanner(BaseScanner):
                 logger.info(f"排除 ST 股票: {before - len(df)} 只")
 
         # 20日均成交额
+        # 注意单位：tushare 的 amount 是「千元」，配置里的 min_amount_20d 按「元」填写，
+        # 这里统一换算成元再比较（例：3000万元/日 = 30_000_000）
         if "amount_ma20" in df.columns:
-            df = df[df["amount_ma20"] >= min_amount]
+            df = df[df["amount_ma20"] * 1000 >= min_amount]
         elif "amount" in df.columns:
-            df = df[df["amount"] >= min_amount / 5]
+            df = df[df["amount"] * 1000 >= min_amount]
 
         return df
 
@@ -336,8 +381,8 @@ class ZhixingScanner(BaseScanner):
         target = self._apply_universe_filter(target, data_repo=data_repo)
 
         # 4. 加载指数特征并合并（确保训练/预测分布一致）
-        if data_repo is not None:
-            index_feat = self._load_index_features(data_repo)
+        if data_repo is not None and self.market_timing_enabled:
+            index_feat = self._load_index_features(data_repo, self.index_code)
         else:
             index_feat = pd.DataFrame()
         if not index_feat.empty:
