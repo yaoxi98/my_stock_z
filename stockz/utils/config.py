@@ -1,6 +1,5 @@
 """配置加载工具"""
 import os
-import re
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +9,7 @@ import yaml
 def get_project_root() -> Path:
     """向上查找包含 pyproject.toml 的目录作为项目根"""
     current = Path(__file__).resolve().parent
-    for parent in [current] + list(current.parents):
+    for parent in [current, *list(current.parents)]:
         if (parent / "pyproject.toml").exists():
             return parent
     raise FileNotFoundError("找不到 pyproject.toml，无法确定项目根目录")
@@ -32,7 +31,7 @@ def load_config(name: str = "settings") -> dict:
     config_path = get_project_root() / "config" / f"{name}.yaml"
     if not config_path.exists():
         raise FileNotFoundError(f"配置文件不存在: {config_path}")
-    with open(config_path, "r", encoding="utf-8") as f:
+    with open(config_path, encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
     return _expand_env_vars(data)
 
@@ -42,7 +41,7 @@ def load_strategy_config(strategy_name: str) -> dict:
     config_path = get_project_root() / "config" / "strategy" / f"{strategy_name}.yaml"
     if not config_path.exists():
         raise FileNotFoundError(f"策略配置文件不存在: {config_path}")
-    with open(config_path, "r", encoding="utf-8") as f:
+    with open(config_path, encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
     return _expand_env_vars(data)
 
@@ -52,7 +51,7 @@ def load_backtest_config(name: str = "default") -> dict:
     config_path = get_project_root() / "config" / "backtest" / f"{name}.yaml"
     if not config_path.exists():
         raise FileNotFoundError(f"回测配置文件不存在: {config_path}")
-    with open(config_path, "r", encoding="utf-8") as f:
+    with open(config_path, encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
     return _expand_env_vars(data)
 

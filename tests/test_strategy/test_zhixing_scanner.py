@@ -1,8 +1,13 @@
-import pytest
-import pandas as pd
-import numpy as np
 from unittest.mock import MagicMock
-from stockz.strategy.zhixing.indicators import compute_all_indicators, compute_brick, compute_trend_lines
+
+import numpy as np
+import pandas as pd
+
+from stockz.strategy.zhixing.indicators import (
+    compute_all_indicators,
+    compute_brick,
+    compute_trend_lines,
+)
 
 
 def _make_stock_df(n=60, base_price=10.0):

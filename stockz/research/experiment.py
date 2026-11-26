@@ -1,10 +1,8 @@
 """实验版本追踪"""
 import json
 import shutil
-from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 import pandas as pd
 import yaml
@@ -17,7 +15,7 @@ logger = get_logger(__name__)
 class RunContext:
     """单次运行上下文"""
 
-    def __init__(self, run_dir: Path, strategy_name: str, tag: str = None):
+    def __init__(self, run_dir: Path, strategy_name: str, tag: str | None = None):
         self._run_dir = run_dir
         self._strategy_name = strategy_name
         self._tag = tag
@@ -81,7 +79,7 @@ class RunContext:
 class ExperimentTracker:
     """策略实验版本管理器"""
 
-    def __init__(self, strategy_name: str = "default", base_dir: str = None):
+    def __init__(self, strategy_name: str = "default", base_dir: str | None = None):
         if base_dir is None:
             from stockz.utils.config import get_project_root
             base_dir = str(get_project_root() / "experiments")
@@ -98,7 +96,7 @@ class ExperimentTracker:
         seq = len(existing) + 1
         return f"{prefix}{seq:03d}"
 
-    def new_run(self, config: dict, tag: str = None) -> RunContext:
+    def new_run(self, config: dict, tag: str | None = None) -> RunContext:
         """创建新实验运行"""
         version = self._next_version()
         run_dir = self._strategy_dir / version
@@ -150,7 +148,7 @@ class ExperimentTracker:
                 rows.append(json.loads(p.read_text(encoding="utf-8")))
         return pd.DataFrame(rows)
 
-    def best(self, metric: str = "sharpe_ratio") -> Optional[str]:
+    def best(self, metric: str = "sharpe_ratio") -> str | None:
         """返回指定指标最优的版本号"""
         df = self.list_runs()
         if metric not in df.columns or df[metric].dropna().empty:

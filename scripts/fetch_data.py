@@ -14,10 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pandas as pd
 
+from stockz.data.calendar import get_latest_trading_day
 from stockz.data.fetcher import TushareFetcher
 from stockz.data.storage import Storage
-from stockz.data.calendar import get_latest_trading_day
-from stockz.utils.config import load_config, get_db_path
+from stockz.utils.config import get_db_path, load_config
 from stockz.utils.logger import get_logger
 
 logger = get_logger(__name__)

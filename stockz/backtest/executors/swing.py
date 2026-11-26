@@ -1,5 +1,6 @@
 """知行短线波段执行器"""
 import logging
+
 from stockz.backtest.executors.base import BaseSwingExecutor
 from stockz.backtest.filters import is_limit_up
 

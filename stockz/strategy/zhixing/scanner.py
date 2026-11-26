@@ -17,11 +17,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from stockz.strategy.base import BaseScanner
-from stockz.data.repo import DataRepo
-from .indicators import compute_all_indicators
-from .scorer import RuleBasedScorer, MLScorer, BaseScorer, FEATURE_COLS
 from stockz.backtest.filters import classify_board
+from stockz.data.repo import DataRepo
+from stockz.strategy.base import BaseScanner
+
+from .indicators import compute_all_indicators
+from .scorer import FEATURE_COLS, BaseScorer, MLScorer, RuleBasedScorer
 
 logger = logging.getLogger(__name__)
 
@@ -314,7 +315,7 @@ class ZhixingScanner(BaseScanner):
         mask = (
             (valid["close"] > valid["multi_ma_line"]) &                        # 约束1
             (valid["trend_line"] > valid["multi_ma_line"]) &                   # 约束2
-            (valid["cc"] == True) &                                             # 约束3
+            valid["cc"] &                                                       # 约束3
             (valid["red_brick_len"] > valid["prev_green_value"] * ratio) &     # 约束4
             (valid["red_brick_len"] > min_red_brick_len)                       # 约束5
         )

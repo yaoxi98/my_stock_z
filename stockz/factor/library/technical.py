@@ -1,6 +1,7 @@
 """技术指标因子"""
 import numpy as np
 import pandas as pd
+
 from stockz.factor.base import BaseFactor
 from stockz.factor.registry import FactorRegistry
 

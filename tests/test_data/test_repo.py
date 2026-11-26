@@ -159,6 +159,7 @@ class TestCalendar:
 
     def test_is_trading_day_weekend(self):
         from datetime import datetime
+
         from stockz.data.calendar import is_trading_day
 
         # 2024-01-06 is Saturday
@@ -167,6 +168,7 @@ class TestCalendar:
 
     def test_is_trading_day_weekday(self):
         from datetime import datetime
+
         from stockz.data.calendar import is_trading_day
 
         # 2024-01-08 is Monday (not a holiday)

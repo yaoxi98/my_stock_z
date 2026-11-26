@@ -1,10 +1,11 @@
 """因子有效性验证"""
 from dataclasses import dataclass
-from typing import Optional
+
 import numpy as np
 import pandas as pd
-from stockz.factor.base import BaseFactor
+
 from stockz.data.repo import DataRepo
+from stockz.factor.base import BaseFactor
 
 
 @dataclass
@@ -14,7 +15,7 @@ class FactorReport:
     icir: float
     ic_positive_ratio: float
     quantile_returns: pd.DataFrame
-    report_path: Optional[str] = None
+    report_path: str | None = None
 
 
 class FactorValidator:

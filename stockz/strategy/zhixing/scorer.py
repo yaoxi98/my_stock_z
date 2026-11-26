@@ -6,6 +6,7 @@
 """
 
 from abc import ABC, abstractmethod
+
 import numpy as np
 import pandas as pd
 
@@ -74,7 +75,6 @@ class BaseScorer(ABC):
         Returns:
             新增 score 列（[0, 1] 之间）的 DataFrame
         """
-        pass
 
 
 class RuleBasedScorer(BaseScorer):
@@ -88,7 +88,7 @@ class RuleBasedScorer(BaseScorer):
     4. 趋势距离    close_vs_trend    3-6% 最佳（权重 0.20）
     """
 
-    def __init__(self, weights: dict = None):
+    def __init__(self, weights: dict | None = None):
         default_weights = {
             "volume_trend": 0.30,
             "pct_change_penalty": 0.25,
@@ -147,7 +147,7 @@ class MLScorer(BaseScorer):
         missing = [c for c in self.feature_cols if c not in df.columns]
         if missing:
             import warnings
-            warnings.warn(f"MLScorer: 缺少特征列 {missing}，将用0填充")
+            warnings.warn(f"MLScorer: 缺少特征列 {missing}，将用0填充", stacklevel=2)
         X = df[available].reindex(columns=self.feature_cols, fill_value=0).fillna(0)
         try:
             proba = self.model.predict_proba(X)[:, 1]

@@ -1,9 +1,9 @@
 """端到端集成测试"""
-import pytest
 import sqlite3
+
 import numpy as np
 import pandas as pd
-from pathlib import Path
+import pytest
 
 
 @pytest.fixture
@@ -53,13 +53,25 @@ def fixture_db(tmp_path):
 
 
 def test_import_all():
-    """验证所有核心模块可正常导入"""
-    from stockz.data import get_history, get_repo, init_repo
-    from stockz.strategy.zhixing import ZhixingScanner
-    from stockz.backtest import BacktestEngine, BacktestResult
-    from stockz.backtest.executors import SwingExecutor, FixedHoldExecutor, TrailingStopExecutor
-    from stockz.factor import FactorRegistry, BaseFactor, FactorValidator
-    from stockz.research import ExperimentTracker, RealtimeMonitor
+    """验证所有核心模块可正常导入，且公共符号可访问"""
+    import importlib
+
+    expected = {
+        "stockz.data": ["get_history", "get_repo", "init_repo"],
+        "stockz.strategy.zhixing": ["ZhixingScanner"],
+        "stockz.backtest": ["BacktestEngine", "BacktestResult"],
+        "stockz.backtest.executors": [
+            "FixedHoldExecutor",
+            "SwingExecutor",
+            "TrailingStopExecutor",
+        ],
+        "stockz.factor": ["BaseFactor", "FactorRegistry", "FactorValidator"],
+        "stockz.research": ["ExperimentTracker", "RealtimeMonitor"],
+    }
+    for module_name, attrs in expected.items():
+        module = importlib.import_module(module_name)
+        for attr in attrs:
+            assert hasattr(module, attr), f"{module_name} 缺少公共符号 {attr}"
 
 
 def test_data_layer(fixture_db):
@@ -101,7 +113,7 @@ def test_scanner_with_real_data(fixture_db):
 
     assert isinstance(signals, pd.DataFrame)
     if not signals.empty:
-        assert set(["date", "code", "score"]).issubset(signals.columns)
+        assert {"date", "code", "score"}.issubset(signals.columns)
 
 
 def test_factor_validation(fixture_db):

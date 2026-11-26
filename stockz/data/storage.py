@@ -1,6 +1,5 @@
 """数据写入层 — 将获取的数据存入 SQLite"""
 import sqlite3
-from typing import Optional
 
 import pandas as pd
 
@@ -156,7 +155,7 @@ class Storage:
         finally:
             conn.close()
 
-    def get_latest_date(self, code: str) -> Optional[str]:
+    def get_latest_date(self, code: str) -> str | None:
         """获取某只股票在数据库中的最新日期"""
         conn = self._get_conn()
         try:

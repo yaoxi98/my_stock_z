@@ -123,7 +123,7 @@ class SQLiteDataRepo(DataRepo):
                     f"SELECT * FROM stock_history WHERE code IN ({placeholders}) "
                     f"AND date BETWEEN ? AND ? ORDER BY date, code",
                     conn,
-                    params=codes + [start, end],
+                    params=[*codes, start, end],
                 )
 
             if adj and not df.empty:

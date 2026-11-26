@@ -6,10 +6,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from stockz.data.api import get_repo
-from stockz.strategy.zhixing import ZhixingScanner
 from stockz.research.monitor import RealtimeMonitor
-from stockz.research.notifier import FileNotifier, FeishuNotifier
-from stockz.utils.config import load_config, load_strategy_config, get_db_path
+from stockz.research.notifier import FeishuNotifier, FileNotifier
+from stockz.strategy.zhixing import ZhixingScanner
+from stockz.utils.config import get_db_path, load_config, load_strategy_config
 from stockz.utils.logger import get_logger
 
 logger = get_logger(__name__)

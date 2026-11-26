@@ -6,13 +6,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import numpy as np
 import pandas as pd
+
 from stockz.data.api import get_repo
 from stockz.strategy.zhixing import ZhixingScanner
 from stockz.strategy.zhixing.scorer import FEATURE_COLS
-from stockz.strategy.zhixing.indicators import compute_all_indicators
-from stockz.utils.config import load_strategy_config, get_db_path
+from stockz.utils.config import get_db_path, load_strategy_config
 from stockz.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -59,8 +58,8 @@ def export_training_data(start: str, end: str, config: dict, data_repo, output_p
 def train_xgboost(data_path: str, model_output: str):
     """训练 XGBoost 分类器"""
     try:
-        from xgboost import XGBClassifier
         import joblib
+        from xgboost import XGBClassifier
     except ImportError:
         logger.error("请安装: pip install xgboost")
         return

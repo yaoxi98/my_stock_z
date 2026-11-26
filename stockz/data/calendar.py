@@ -1,9 +1,6 @@
 """交易日历与股票代码工具"""
 import json
-import logging
 from datetime import datetime, timedelta
-from pathlib import Path
-from typing import Optional
 
 from stockz.utils.config import get_project_root
 from stockz.utils.logger import get_logger
@@ -29,7 +26,7 @@ def format_stock_code(code: str) -> str:
     code = code.zfill(6)
     if code.startswith(("6", "5")):
         return f"{code}.SH"
-    elif code.startswith(("4", "8")) or code.startswith("92"):
+    elif code.startswith(("4", "8", "92")):
         return f"{code}.BJ"
     else:
         return f"{code}.SZ"
@@ -50,7 +47,7 @@ def get_market(code: str) -> str:
     pure = get_pure_code(code)
     if pure.startswith(("6", "5")):
         return "SH"
-    elif pure.startswith(("4", "8")) or pure.startswith("92"):
+    elif pure.startswith(("4", "8", "92")):
         return "BJ"
     return "SZ"
 
@@ -71,7 +68,7 @@ def _load_holidays() -> set[str]:
     if not holidays_path.exists():
         logger.warning("holidays.json 不存在: %s", holidays_path)
         return _HOLIDAYS
-    with open(holidays_path, "r", encoding="utf-8") as f:
+    with open(holidays_path, encoding="utf-8") as f:
         data = json.load(f)
     for key, dates in data.items():
         if key.startswith("_"):
@@ -81,19 +78,17 @@ def _load_holidays() -> set[str]:
     return _HOLIDAYS
 
 
-def is_trading_day(date: Optional[datetime] = None) -> bool:
+def is_trading_day(date: datetime | None = None) -> bool:
     """判断是否为交易日"""
     if date is None:
         date = datetime.now()
     if date.weekday() >= 5:
         return False
     holidays = _load_holidays()
-    if date.strftime("%Y-%m-%d") in holidays:
-        return False
-    return True
+    return date.strftime("%Y-%m-%d") not in holidays
 
 
-def get_latest_trading_day(date: Optional[datetime] = None) -> str:
+def get_latest_trading_day(date: datetime | None = None) -> str:
     """获取最近的交易日（含当天）"""
     if date is None:
         date = datetime.now()

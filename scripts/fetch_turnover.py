@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from stockz.data.fetcher import TushareFetcher
 from stockz.data.storage import Storage
-from stockz.utils.config import load_config, get_db_path
+from stockz.utils.config import get_db_path, load_config
 from stockz.utils.logger import get_logger
 
 logger = get_logger(__name__)

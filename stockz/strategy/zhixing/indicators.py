@@ -113,7 +113,7 @@ def compute_brick(
 def compute_trend_lines(
     df: pd.DataFrame,
     ema_period: int = 10,
-    ma_periods: list = None,
+    ma_periods: list | None = None,
 ) -> pd.DataFrame:
     """
     计算知行短期趋势线和多空线
@@ -328,7 +328,7 @@ def compute_all_indicators(
     brick_window: int = 4,
     brick_threshold: float = 4.0,
     ema_period: int = 10,
-    ma_periods: list = None,
+    ma_periods: list | None = None,
     soft_window: int = 10,
 ) -> pd.DataFrame:
     """

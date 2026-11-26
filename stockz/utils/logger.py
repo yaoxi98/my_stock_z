@@ -1,13 +1,11 @@
 """统一日志配置"""
 import logging
 import os
-from pathlib import Path
-
 
 _initialized = False
 
 
-def setup_logging(level: str = None, log_file: str = None) -> None:
+def setup_logging(level: str | None = None, log_file: str | None = None) -> None:
     """初始化日志配置
 
     Args:
@@ -20,7 +18,7 @@ def setup_logging(level: str = None, log_file: str = None) -> None:
 
     if level is None or log_file is None:
         try:
-            from stockz.utils.config import load_config, get_project_root
+            from stockz.utils.config import get_project_root, load_config
             settings = load_config("settings")
             log_cfg = settings.get("logging", {})
             level = level or log_cfg.get("level", "INFO")

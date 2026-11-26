@@ -1,5 +1,4 @@
 """通知渠道"""
-import json
 import logging
 from abc import ABC, abstractmethod
 from datetime import datetime
