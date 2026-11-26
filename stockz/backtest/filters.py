@@ -17,13 +17,13 @@ BOARD_PREFIXES = {
 
 def classify_board(code: str) -> str:
     pure = code.split(".")[0] if "." in code else code
-    if pure.startswith("688") or pure.startswith("689"):
+    if pure.startswith(("688", "689")):
         return "star"
     elif pure[:2] == "60":
         return "main"
-    elif pure.startswith("002") or pure.startswith("003"):
+    elif pure.startswith(("002", "003")):
         return "sme"
-    elif pure.startswith("000") or pure.startswith("001"):
+    elif pure.startswith(("000", "001")):
         return "main"
     elif pure.startswith("30"):
         return "chinext"
@@ -51,13 +51,9 @@ def is_suspended(volume: float) -> bool:
 def can_buy(code: str, pct_change: float, volume: float) -> bool:
     if is_suspended(volume):
         return False
-    if is_limit_up(code, pct_change):
-        return False
-    return True
+    return not is_limit_up(code, pct_change)
 
 def can_sell(code: str, pct_change: float, volume: float) -> bool:
     if is_suspended(volume):
         return False
-    if is_limit_down(code, pct_change):
-        return False
-    return True
+    return not is_limit_down(code, pct_change)

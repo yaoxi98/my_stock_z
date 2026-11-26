@@ -4,10 +4,10 @@ from datetime import datetime
 
 import pandas as pd
 
-from stockz.data.repo import DataRepo
 from stockz.data.calendar import is_trading_day
-from stockz.strategy.base import BaseScanner
+from stockz.data.repo import DataRepo
 from stockz.research.notifier import Notifier
+from stockz.strategy.base import BaseScanner
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +16,7 @@ class RealtimeMonitor:
     """实时监控：定时扫描 + 推送通知"""
 
     def __init__(self, scanner: BaseScanner, data_repo: DataRepo,
-                 notifiers: list[Notifier] = None):
+                 notifiers: list[Notifier] | None = None):
         self.scanner = scanner
         self.data_repo = data_repo
         self.notifiers = notifiers or []
@@ -28,7 +28,6 @@ class RealtimeMonitor:
             logger.info("今日非交易日，跳过扫描")
             return pd.DataFrame()
 
-        date_str = today.strftime("%Y-%m-%d")
         # Scan recent period to get today's signals
         from stockz.data.calendar import get_latest_trading_day
         end_date = get_latest_trading_day(today)

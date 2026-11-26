@@ -1,7 +1,7 @@
-import pytest
-import pandas as pd
 import numpy as np
-from stockz.factor import FactorRegistry, BaseFactor, FactorValidator, FactorReport
+import pandas as pd
+
+from stockz.factor import FactorRegistry
 
 
 def _make_market_df(n_stocks=3, n_days=60):

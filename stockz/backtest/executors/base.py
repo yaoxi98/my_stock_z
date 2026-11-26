@@ -1,7 +1,8 @@
 """执行策略基类"""
+import logging
+
 import backtrader as bt
 import pandas as pd
-import logging
 
 from stockz.backtest.filters import can_buy, can_sell
 

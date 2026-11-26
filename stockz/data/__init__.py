@@ -2,6 +2,7 @@
 
 提供交易日历、数据仓库抽象、SQLite 实现及便捷接口。
 """
+from stockz.data.api import get_history, get_index_history, get_market_history, get_repo
 from stockz.data.calendar import (
     format_stock_code,
     get_latest_trading_day,
@@ -12,10 +13,6 @@ from stockz.data.calendar import (
 )
 from stockz.data.repo import DataRepo
 from stockz.data.sqlite_repo import SQLiteDataRepo
-from stockz.data.api import get_history, get_index_history, get_market_history, get_repo
-
-# Alias for convenience — scripts use init_repo(db_path) as an explicit initializer
-init_repo = get_repo
 from stockz.data.types import (
     COL_CLOSE,
     COL_CODE,
@@ -27,6 +24,9 @@ from stockz.data.types import (
     HISTORY_COLS,
     OHLC_COLS,
 )
+
+# Alias for convenience — scripts use init_repo(db_path) as an explicit initializer
+init_repo = get_repo
 
 __all__ = [
     # calendar

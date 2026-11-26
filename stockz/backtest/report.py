@@ -15,11 +15,12 @@
 """
 
 import json
-import pandas as pd
-import numpy as np
-from pathlib import Path
 import logging
 from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
 
 logger = logging.getLogger(__name__)
 
@@ -123,10 +124,13 @@ class BacktestReport:
             "max_drawdown_days": max_dd_len,
             "calmar_ratio": calmar,
             "total_trades": total_trades,
+            "n_won": won,
+            "n_lost": lost,
             "win_rate": win_rate,
             "profit_loss_ratio": profit_loss_ratio,
             "n_trading_days": n_days,
         }
+
     def monthly_returns(self) -> pd.DataFrame:
         """月度收益矩阵 (年×月)"""
         time_returns = self.results.get("timereturn", {})
@@ -197,20 +201,20 @@ class BacktestReport:
         print(f"回测报告  [{self.title}]")
         print("=" * 60)
 
-        print(f"\n--- 收益指标 ---")
+        print("\n--- 收益指标 ---")
         print(f"  初始资金:     {s['initial_cash']:>15,.2f}")
         print(f"  最终净值:     {s['final_value']:>15,.2f}")
         print(f"  总收益率:     {s['total_return']:>14.2%}")
         print(f"  年化收益率:   {s['annual_return']:>14.2%}")
 
-        print(f"\n--- 风险指标 ---")
+        print("\n--- 风险指标 ---")
         print(f"  Sharpe Ratio: {s['sharpe_ratio']:>14.4f}")
         print(f"  Sortino Ratio:{s['sortino_ratio']:>14.4f}")
         print(f"  最大回撤:     {s['max_drawdown']:>14.2%}")
         print(f"  最大回撤天数: {int(s['max_drawdown_days']):>14d}")
         print(f"  Calmar Ratio: {s['calmar_ratio']:>14.4f}")
 
-        print(f"\n--- 交易统计 ---")
+        print("\n--- 交易统计 ---")
         print(f"  总交易次数:   {s['total_trades']:>14d}")
         print(f"  胜率:         {s['win_rate']:>14.2%}")
         print(f"  盈亏比:       {s['profit_loss_ratio']:>14.4f}")
@@ -219,7 +223,7 @@ class BacktestReport:
         # 卖出原因统计
         reason_stats = self.sell_reason_stats()
         if reason_stats:
-            print(f"\n--- 卖出原因 ---")
+            print("\n--- 卖出原因 ---")
             for reason, info in reason_stats.items():
                 label = self._reason_labels.get(reason, reason)
                 print(f"  {label}:  {info['count']:>6d} 笔  ({info['pct']:>6.1%})")
@@ -227,11 +231,11 @@ class BacktestReport:
         # 月度收益
         monthly = self.monthly_returns()
         if not monthly.empty:
-            print(f"\n--- 月度收益 ---")
+            print("\n--- 月度收益 ---")
             print(monthly.to_string(float_format=lambda x: f"{x:.2%}" if pd.notna(x) else ""))
 
         print("=" * 60)
-    def to_html(self, output_dir: str, title: str = None, filename: str = None):
+    def to_html(self, output_dir: str, title: str | None = None, filename: str | None = None):
         """生成 HTML 报告
 
         Args:

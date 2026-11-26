@@ -43,9 +43,8 @@ class TrailingStopExecutor(BaseSwingExecutor):
                 continue
 
             # Activate trailing
-            if not pos_info["trailing_active"]:
-                if pnl_pct >= self.p.activate_pct:
-                    pos_info["trailing_active"] = True
+            if not pos_info["trailing_active"] and pnl_pct >= self.p.activate_pct:
+                pos_info["trailing_active"] = True
 
             # Check trailing stop
             if pos_info["trailing_active"]:

@@ -1,16 +1,15 @@
 """回测引擎"""
 import logging
 from dataclasses import dataclass, field
-from typing import Any
 
 import backtrader as bt
 import numpy as np
 import pandas as pd
 
-from stockz.data.repo import DataRepo
-from stockz.backtest.feeds import create_feeds
 from stockz.backtest.commission import AShareCommission
+from stockz.backtest.feeds import create_feeds
 from stockz.backtest.report import BacktestReport
+from stockz.data.repo import DataRepo
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +26,7 @@ class BacktestResult:
     report_path: str | None = None
     _raw_results: dict = field(default_factory=dict, repr=False)
 
-    def generate_report(self, save_dir: str = "output/reports", title: str = None) -> str:
+    def generate_report(self, save_dir: str = "output/reports", title: str | None = None) -> str:
         """生成 HTML 报告"""
         config = self.config_snapshot.copy()
         config.setdefault("report", {})["title"] = title or "回测报告"
@@ -49,16 +48,16 @@ class BacktestResult:
 class BacktestEngine:
     """回测引擎：接收信号 + DataRepo，执行回测"""
 
-    def __init__(self, config: dict = None):
+    def __init__(self, config: dict | None = None):
         self.config = config or {}
 
     def run(
         self,
         signals: pd.DataFrame,
         data_repo: DataRepo,
-        executor_cls: type = None,
-        start: str = None,
-        end: str = None,
+        executor_cls: type | None = None,
+        start: str | None = None,
+        end: str | None = None,
         use_coc: bool = True,
         **executor_params,
     ) -> BacktestResult:

@@ -1,6 +1,7 @@
 """A股佣金模型"""
 import backtrader as bt
 
+
 class AShareCommission(bt.CommInfoBase):
     params = (
         ("commission_rate", 0.00025),

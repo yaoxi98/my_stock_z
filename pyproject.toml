@@ -11,11 +11,12 @@ dependencies = [
     "joblib>=1.3",
     "PyYAML>=6.0",
     "tushare>=1.2",
+    "six>=1.16",  # tushare 1.4.x 的 trader 模块漏声明该依赖，缺了会导致 import tushare 失败
     "requests>=2.28",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0", "pytest-cov", "ruff"]
+dev = ["pytest>=7.0", "pytest-cov", "ruff==0.17.5"]
 
 [build-system]
 requires = ["setuptools>=68.0"]
@@ -26,3 +27,40 @@ where = ["."]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# 门禁必须可复现：版本不符时 ruff 直接报错退出，而不是静默换一套规则
+required-version = "0.17.5"
+
+[tool.ruff.lint]
+select = [
+    "E4",   # 导入相关
+    "E7",   # 过时/错误写法（含 E712 真假比较）
+    "E9",   # 语法级错误
+    "F",    # pyflakes：未使用导入/变量、未定义名
+    "I",    # isort：导入排序
+    "UP",   # pyupgrade：按目标版本升级写法
+    "B",    # flake8-bugbear：常见陷阱
+    "SIM",  # flake8-simplify
+    "C4",   # flake8-comprehensions
+    "PIE",  # flake8-pie
+    "RUF",  # ruff 自带规则
+]
+ignore = [
+    "E501",   # 行宽由编辑器/格式器负责，不阻断 CI
+    "RUF001", # 中文注释里的全角标点不是“歧义字符”
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# 包的公共 API 重导出是刻意为之；__all__ 按业务分组而非字母序
+"__init__.py" = ["F401", "RUF022"]
+
+[tool.ruff.lint.isort]
+# 显式声明本项目的一等包，不依赖 isort 的路径探测（否则同一份代码在不同检出路径下
+# 可能被判定为第三方包，导致 I001 时有时无）
+known-first-party = ["stockz"]
+

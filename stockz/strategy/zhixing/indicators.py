@@ -113,7 +113,7 @@ def compute_brick(
 def compute_trend_lines(
     df: pd.DataFrame,
     ema_period: int = 10,
-    ma_periods: list = None,
+    ma_periods: list | None = None,
 ) -> pd.DataFrame:
     """
     计算知行短期趋势线和多空线
@@ -153,6 +153,40 @@ def compute_trend_lines(
     df.drop(columns=ma_cols, inplace=True)
 
     return df
+
+
+def _rolling_time_slope(y: pd.Series, window: int) -> pd.Series:
+    """滚动线性回归斜率，x 为窗口内位置 0..window-1（等价于原 polyfit 实现）
+
+    slope = Σ(i-i̅)·y_i / Σ(i-i̅)²，i̅ 为窗口内位置均值（k-(window-1)/2）
+    """
+    yv = y.to_numpy(dtype=float)
+    idx = np.arange(len(yv), dtype=float)
+    s1 = pd.Series(yv).rolling(window, min_periods=window).sum().to_numpy()
+    s2 = pd.Series(idx * yv).rolling(window, min_periods=window).sum().to_numpy()
+    var_x = window * (window ** 2 - 1) / 12.0
+    x_mean = idx - (window - 1) / 2.0
+    return pd.Series((s2 - x_mean * s1) / var_x, index=y.index)
+
+
+def _rolling_ols_slope(x: pd.Series, y: pd.Series, window: int) -> pd.Series:
+    """滚动一元线性回归斜率（x 为自变量，y 为因变量），等价于逐窗口 polyfit
+
+    斜率是否有效沿用原实现：x 的标准差 < 1e-10 时返回 NaN
+    """
+    xv = x.to_numpy(dtype=float)
+    yv = y.to_numpy(dtype=float)
+    xs = pd.Series(xv)
+    ys = pd.Series(yv)
+    sx = xs.rolling(window, min_periods=window).sum()
+    sy = ys.rolling(window, min_periods=window).sum()
+    sxx = (xs * xs).rolling(window, min_periods=window).sum()
+    sxy = (xs * ys).rolling(window, min_periods=window).sum()
+    denom = window * sxx - sx * sx
+    slope = (window * sxy - sx * sy) / denom.replace(0, np.nan)
+    var = sxx / window - (sx / window) ** 2
+    # 用原始索引返回，避免调用方 df 索引非 0..n-1 时赋值错位
+    return pd.Series(slope.where(var > 1e-20).to_numpy(), index=x.index)
 
 
 def compute_soft_factors(df: pd.DataFrame, window: int = 10) -> pd.DataFrame:
@@ -244,29 +278,8 @@ def compute_soft_factors(df: pd.DataFrame, window: int = 10) -> pd.DataFrame:
     # qlib Alpha158 风格因子（pandas 实现）
     # -------------------------------------------
     # RSRS：近 N 日 high 对 low 的线性回归斜率（阻力支撑相对强度）
-    _n_rsrs = 18
-    def _rsrs_slope(s_high, s_low):
-        """滚动线性回归斜率"""
-        from numpy.polynomial import polynomial as P
-        n = len(s_high)
-        if n < _n_rsrs:
-            return np.nan
-        x = s_low.values
-        y = s_high.values
-        if x.std() < 1e-10:
-            return np.nan
-        return float(np.polyfit(x, y, 1)[0])
-
-    df["rsrs_slope"] = pd.Series(
-        [
-            _rsrs_slope(
-                df["high"].iloc[max(0, i - _n_rsrs + 1): i + 1],
-                df["low"].iloc[max(0, i - _n_rsrs + 1): i + 1],
-            )
-            for i in range(len(df))
-        ],
-        index=df.index,
-    )
+    # 用滚动求和闭式解替代逐行 polyfit（等价，但快两个数量级）
+    df["rsrs_slope"] = _rolling_ols_slope(df["low"], df["high"], window=18)
 
     # 5日收益率偏度（Alpha158: Skew(close, 5)）
     df["skew_5d"] = daily_ret.rolling(5, min_periods=3).skew()
@@ -276,14 +289,10 @@ def compute_soft_factors(df: pd.DataFrame, window: int = 10) -> pd.DataFrame:
     df["min_ret_5d"] = daily_ret.rolling(5, min_periods=3).min()
 
     # 线性回归斜率（收盘价序列，Alpha158: Slope）
-    def _slope(s):
-        if len(s) < 5 or s.isna().any():
-            return np.nan
-        x = np.arange(len(s), dtype=float)
-        return float(np.polyfit(x, s.values, 1)[0]) / (s.mean() + 1e-10)
-
-    df["slope_close_5d"]  = df["close"].rolling(5,  min_periods=5).apply(_slope, raw=False)
-    df["slope_close_20d"] = df["close"].rolling(20, min_periods=20).apply(_slope, raw=False)
+    for w in (5, 20):
+        slope = _rolling_time_slope(df["close"], window=w)
+        mean = df["close"].rolling(w, min_periods=w).mean()
+        df[f"slope_close_{w}d"] = slope / (mean + 1e-10)
 
     return df
 
@@ -319,7 +328,7 @@ def compute_all_indicators(
     brick_window: int = 4,
     brick_threshold: float = 4.0,
     ema_period: int = 10,
-    ma_periods: list = None,
+    ma_periods: list | None = None,
     soft_window: int = 10,
 ) -> pd.DataFrame:
     """

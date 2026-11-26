@@ -1,12 +1,11 @@
 """数据层便捷接口"""
-from typing import Optional
 
 import pandas as pd
 
 from stockz.data.sqlite_repo import SQLiteDataRepo
 from stockz.utils.config import get_db_path
 
-_default_repo: Optional[SQLiteDataRepo] = None
+_default_repo: SQLiteDataRepo | None = None
 
 
 def get_repo(db_path: str | None = None) -> SQLiteDataRepo:

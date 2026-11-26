@@ -94,6 +94,7 @@ pd.DataFrame([r1.metrics, r2.metrics], index=["swing", "hold_5d"])
 | 命令 | 功能 |
 |------|------|
 | `python scripts/fetch_data.py --codes 000001.SZ --adj-factor` | 增量获取数据 |
+| `python scripts/fetch_turnover.py` | 回填换手率（daily_basic，daily 接口不含该字段） |
 | `python scripts/run_zhixing.py --start ... --end ...` | 知行策略扫描+回测 |
 | `python scripts/train_model.py --export --train` | 导出训练数据+训练模型 |
 | `python scripts/monitor.py` | 盘中实时扫描+通知 |
@@ -102,7 +103,7 @@ pd.DataFrame([r1.metrics, r2.metrics], index=["swing", "hold_5d"])
 
 | Executor | 说明 |
 |----------|------|
-| `SwingExecutor` | 知行短线波段：止损 + 第3天未涨 + 第4天强平 + 涨停顺延 |
+| `SwingExecutor` | 知行短线波段：止损 + 超时离场 + 涨停顺延（`timeout_days` / `day3_not_up_exit` 可配） |
 | `FixedHoldExecutor` | 固定持有 N 日后卖出 |
 | `TrailingStopExecutor` | 追踪止盈（盈利激活后回撤卖出） |
 

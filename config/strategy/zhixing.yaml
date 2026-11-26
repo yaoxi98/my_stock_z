@@ -18,6 +18,8 @@ scanner:
     exclude_st: true
     min_list_days: 60
     min_price: 3.0
+    # 单位：元/日。tushare 的 amount 字段是「千元」，代码内部会换算后比较
+    # 30000000 = 3000 万元日均成交额
     min_amount_20d: 30000000
     exclude_boards: ["star", "bj"]
 
@@ -27,11 +29,15 @@ scorer:
 executor:
   stop_loss_pct: 2.5
   intraday_stop_loss: true
+  # 持有到第 N 个交易日强制离场
   timeout_days: 4
+  # 第 N-1 天收盘不高于买入价就先离场（配合 timeout_days=4 即"第3天未涨"）
   day3_not_up_exit: true
   max_positions: 5
   lot_size: 100
 
 market_timing:
+  # 指数趋势过滤：指数趋势线在空头线之下时不开新仓（回测与扫描共用）
+  # enabled=false 时关闭该过滤，并跳过指数特征加载
   index_code: "000300.SH"
   enabled: true
