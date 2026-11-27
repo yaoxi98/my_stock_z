@@ -100,6 +100,8 @@ pd.DataFrame([r1.metrics, r2.metrics], index=["swing", "hold_5d"])
 | `python scripts/daily_update.py` | 每日收盘后增量更新（补日线/复权/指数/换手率，自带重试） |
 | `python scripts/run_zhixing.py --start ... --end ...` | 知行策略扫描+回测 |
 | `python scripts/train_model.py --export --train` | 导出训练数据+训练模型 |
+| `python scripts/scan_intraday.py` | 盘后/盘中选股（用行情快照补当天 K 线）+ 推送飞书 |
+| `python scripts/notify_signals.py` | 把某日信号 CSV 推送飞书（可 `--dry-run` 预览） |
 | `python scripts/monitor.py` | 盘中实时扫描+通知 |
 
 ## 每日自动更新
@@ -125,6 +127,38 @@ python scripts/daily_update.py --index-code 000905.SH      # 换跟踪指数
 
 排障：`tail -n 50 output/logs/daily_update.log`（cron 的 stdout）或 `output/logs/stockz.log`（全量日志）。退出码 0 = 数据已最新或当日非交易日，1 = 重试后仍未补齐。`crontab -l` 可查看/调整计划。
 
+
+## 盘后选股与推送
+
+2026-07-06 起沪深全部 A 股 + ETF 支持**盘后固定价格交易**：15:05–15:30 以当日收盘价撮合
+成交。这让「收盘后算信号 → 按收盘价买入」成为可能，和回测的 `use_coc`（收盘价成交）口径
+一致。因此定时任务排了两条：
+
+```cron
+3 15 * * 1-5 cd /home/ubuntu/stock && .venv/bin/python scripts/scan_intraday.py >> output/logs/intraday.log 2>&1
+0 18 * * 1-5 cd /home/ubuntu/stock && .venv/bin/python scripts/daily_update.py >> output/logs/daily_update.log 2>&1
+```
+
+15:03 这条跑的是 `scan_intraday.py`：
+
+- 用**腾讯行情快照**补当日 K 线（官方 Tushare 日线要 15:30 之后才入库）
+- 收盘价/开高低与官方日线完全一致，成交量差 1 手以内（科创板单位已换算）
+- 结果存 `output/signals/intraday_<日期>_<时分>.csv`，同时推送飞书
+- 非交易日/节假日自动跳过；同一时间只允许一个实例运行
+
+18:00 那条 `daily_update.py` 仍负责把官方日线、复权因子、指数、换手率落库，供回测和次日
+盘前复核使用。
+
+手动跑：
+
+```bash
+python scripts/scan_intraday.py --dry-run     # 只打印不推送
+python scripts/scan_intraday.py --no-notify   # 存 CSV 不推送
+python scripts/notify_signals.py --dry-run --date 2026-11-26
+```
+
+盘中（或收盘后）的名单只是「候选」，真正下单还要看大盘择时：`market_timing.enabled: true`
+时，沪深 300 趋势线跌破多空线当日不开新仓，消息里会明确标注。
 
 ## 内置 Executor
 

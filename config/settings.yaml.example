@@ -7,3 +7,9 @@ tushare:
 logging:
   level: INFO
   file: "output/logs/stockz.log"
+
+notify:
+  # 飞书群自定义机器人 webhook（也可用环境变量 FEISHU_WEBHOOK 覆盖）
+  feishu_webhook: ""
+  # 机器人若开启「加签」，把签名密钥填这里（或环境变量 FEISHU_SECRET）
+  feishu_secret: ""

@@ -51,6 +51,73 @@ def _process_one_stock(code, group: pd.DataFrame, brick_window: int,
     return g
 
 
+def compute_index_features(
+    df: pd.DataFrame,
+    ema_period: int = 10,
+    ma_periods: tuple[int, ...] | list[int] = (14, 28, 57, 114),
+) -> pd.DataFrame:
+    """计算指数的市场环境特征（知行趋势线 vs 多空线、动量、量比）
+
+    从 _load_index_features 抽出来，便于「历史指数 + 盘中快照」这类临时拼接的数据
+    复用同一套口径，避免两处公式各写一遍。
+
+    Args:
+        df: index_history 结构的数据（date/close[/volume]），date 在索引或列均可
+        ema_period: 趋势线 EMA 周期（双层 EMA）
+        ma_periods: 多空线的均线周期组合
+
+    Returns:
+        以 date(str) 为索引的特征表：
+        idx_ret_5d, idx_ret_20d, idx_vs_ma20, idx_vs_ma60,
+        idx_vol_ratio, idx_trend_line, idx_multi_ma, idx_trend_vs_multi
+    """
+    if "date" not in df.columns and df.index.name == "date":
+        df = df.reset_index()
+    df = df.sort_values("date").reset_index(drop=True)
+    c = df["close"]
+    v = df["volume"] if "volume" in df.columns else pd.Series(0.0, index=df.index)
+
+    # 基础动量与均线偏离
+    df["idx_ret_5d"] = c.pct_change(5)
+    df["idx_ret_20d"] = c.pct_change(20)
+    ma20 = c.rolling(20, min_periods=10).mean()
+    ma60 = c.rolling(60, min_periods=30).mean()
+    df["idx_vs_ma20"] = c / ma20.replace(0, pd.NA) - 1
+    df["idx_vs_ma60"] = c / ma60.replace(0, pd.NA) - 1
+    v20 = v.rolling(20, min_periods=10).mean().replace(0, pd.NA)
+    df["idx_vol_ratio"] = v.rolling(5, min_periods=3).mean() / v20
+
+    # 指数知行趋势线（EMA(EMA(close, n), n)）
+    ema1 = c.ewm(span=ema_period, adjust=False).mean()
+    df["idx_trend_line"] = ema1.ewm(span=ema_period, adjust=False).mean()
+
+    # 指数知行多空线（多条均线的均值）
+    ma_cols = []
+    for p in ma_periods:
+        col = f"_idx_ma{p}"
+        df[col] = c.rolling(p, min_periods=p).mean()
+        ma_cols.append(col)
+    df["idx_multi_ma"] = df[ma_cols].mean(axis=1)
+    df.drop(columns=ma_cols, inplace=True)
+
+    # 趋势线相对多空线（正值=指数处于多头，负值=空头）
+    df["idx_trend_vs_multi"] = df["idx_trend_line"] / df["idx_multi_ma"].replace(0, pd.NA) - 1
+
+    feat_cols = [
+        "idx_ret_5d",
+        "idx_ret_20d",
+        "idx_vs_ma20",
+        "idx_vs_ma60",
+        "idx_vol_ratio",
+        "idx_trend_line",
+        "idx_multi_ma",
+        "idx_trend_vs_multi",
+    ]
+
+    df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+    return df.set_index("date")[feat_cols]
+
+
 class ZhixingScanner(BaseScanner):
     """知行砖形图策略选股扫描器"""
 
@@ -182,7 +249,9 @@ class ZhixingScanner(BaseScanner):
     # 指数特征（市场环境）
     # ------------------------------------------------------------------
 
-    def _load_index_features(self, data_repo: DataRepo, index_code: str = "000300.SH") -> pd.DataFrame:
+    def _load_index_features(
+        self, data_repo: DataRepo, index_code: str = "000300.SH"
+    ) -> pd.DataFrame:
         """
         从 DataRepo 加载指数数据，计算市场环境特征。
         结果以 date(str) 为索引，供 scan_signals() 合并到每日候选数据。
@@ -197,51 +266,30 @@ class ZhixingScanner(BaseScanner):
             logger.warning(f"index_history 中无 {index_code} 数据，市场特征将缺失")
             return pd.DataFrame()
 
-        # get_index_history returns index=date; reset for computation
-        if df.index.name == "date":
-            df = df.reset_index()
-        df = df.sort_values("date").reset_index(drop=True)
-        c = df["close"]
-        v = df["volume"] if "volume" in df.columns else pd.Series(0.0, index=df.index)
-
-        # 基础动量与均线偏离
-        df["idx_ret_5d"]   = c.pct_change(5)
-        df["idx_ret_20d"]  = c.pct_change(20)
-        ma20 = c.rolling(20, min_periods=10).mean()
-        ma60 = c.rolling(60, min_periods=30).mean()
-        df["idx_vs_ma20"]  = c / ma20.replace(0, pd.NA) - 1
-        df["idx_vs_ma60"]  = c / ma60.replace(0, pd.NA) - 1
-        v20 = v.rolling(20, min_periods=10).mean().replace(0, pd.NA)
-        df["idx_vol_ratio"] = v.rolling(5, min_periods=3).mean() / v20
-
-        # 指数知行趋势线（EMA(EMA(close,10),10)）
-        ema_period = self.trend_cfg.get("ema_period", 10)
-        ema1 = c.ewm(span=ema_period, adjust=False).mean()
-        df["idx_trend_line"] = ema1.ewm(span=ema_period, adjust=False).mean()
-
-        # 指数知行多空线（MA14+MA28+MA57+MA114 的均值）
-        ma_periods = self.trend_cfg.get("ma_periods", [14, 28, 57, 114])
-        ma_cols = []
-        for p in ma_periods:
-            col = f"_idx_ma{p}"
-            df[col] = c.rolling(p, min_periods=p).mean()
-            ma_cols.append(col)
-        df["idx_multi_ma"] = df[ma_cols].mean(axis=1)
-        df.drop(columns=ma_cols, inplace=True)
-
-        # 趋势线相对多空线（正值=指数处于多头，负值=空头）
-        df["idx_trend_vs_multi"] = (
-            df["idx_trend_line"] / df["idx_multi_ma"].replace(0, pd.NA) - 1
+        return compute_index_features(
+            df,
+            ema_period=self.trend_cfg.get("ema_period", 10),
+            ma_periods=self.trend_cfg.get("ma_periods", [14, 28, 57, 114]),
         )
 
-        feat_cols = [
-            "idx_ret_5d", "idx_ret_20d", "idx_vs_ma20", "idx_vs_ma60", "idx_vol_ratio",
-            "idx_trend_line", "idx_multi_ma", "idx_trend_vs_multi",
-        ]
+    def market_timing(
+        self, data_repo: DataRepo, date: str, index_code: str = "000300.SH"
+    ) -> float | None:
+        """某日的市场择时值：指数趋势线相对多空线的偏离
 
-        # Convert date to string for index
-        df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
-        return df.set_index("date")[feat_cols]
+        Args:
+            date: 交易日 YYYY-MM-DD
+            index_code: 指数代码，默认沪深 300
+
+        Returns:
+            偏离比率（-0.042 表示趋势线低于多空线 4.2%，即空头、不新开仓）；
+            指数数据缺失或该日无特征时返回 None
+        """
+        feats = self._load_index_features(data_repo, index_code)
+        if feats.empty or date not in feats.index:
+            return None
+        val = feats.loc[date, "idx_trend_vs_multi"]
+        return None if pd.isna(val) else float(val)
 
     # ------------------------------------------------------------------
     # ST 股票名单
@@ -363,6 +411,7 @@ class ZhixingScanner(BaseScanner):
         end_date: str,
         data_repo: DataRepo = None,
         precomputed_df: pd.DataFrame = None,
+        index_features: pd.DataFrame = None,
     ) -> pd.DataFrame:
         """
         扫描选股信号
@@ -372,6 +421,8 @@ class ZhixingScanner(BaseScanner):
             end_date:        信号结束日期
             data_repo:       数据仓库实例
             precomputed_df:  已计算好指标的 DataFrame（用于参数优化复用）
+            index_features:  外部算好的指数特征（如「历史指数 + 盘中快照」），
+                             传入时不再从 data_repo 加载
 
         Returns:
             signals DataFrame: date, code, score（与现有 signals.csv 格式兼容）
@@ -402,7 +453,9 @@ class ZhixingScanner(BaseScanner):
         target = self._apply_universe_filter(target, data_repo=data_repo)
 
         # 4. 加载指数特征并合并（确保训练/预测分布一致）
-        if data_repo is not None and self.market_timing_enabled:
+        if index_features is not None:
+            index_feat = index_features
+        elif data_repo is not None and self.market_timing_enabled:
             index_feat = self._load_index_features(data_repo, self.index_code)
         else:
             index_feat = pd.DataFrame()
